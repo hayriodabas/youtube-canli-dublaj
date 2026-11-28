@@ -26,6 +26,17 @@ export function createOffscreenController({
   let playbackNode = null;
   let geminiClient = null;
   let isStopping = false;
+  let currentStatus = STATUS.IDLE;
+  let currentTabId = null;
+  let currentError = null;
+
+  function getState() {
+    return {
+      status: currentStatus,
+      tabId: currentTabId,
+      error: currentError,
+    };
+  }
 
   function setVolumes({ originalVolume, dubVolume }) {
     const normalized = normalizeSettings({ originalVolume, dubVolume });
@@ -48,6 +59,9 @@ export function createOffscreenController({
     if (isStopping) return;
     isStopping = true;
     try {
+      currentStatus = STATUS.IDLE;
+      currentTabId = null;
+      currentError = null;
       if (geminiClient) {
         geminiClient.disconnect();
         geminiClient = null;
@@ -81,7 +95,10 @@ export function createOffscreenController({
         stream = null;
       }
       if (audioCtx && audioCtx.state !== 'closed') {
-        await audioCtx.close();
+        await Promise.race([
+          audioCtx.close().catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, 500)),
+        ]);
       }
       audioCtx = null;
     } finally {
@@ -89,9 +106,12 @@ export function createOffscreenController({
     }
   }
 
-  async function start({ streamId, settings }) {
+  async function start({ streamId, tabId = null, settings }) {
     await stop();
     const normalized = normalizeSettings(settings);
+    currentTabId = tabId;
+    currentStatus = STATUS.CONNECTING;
+    currentError = null;
 
     stream = await getTabAudioStream(streamId);
     audioCtx = createAudioContext();
@@ -127,9 +147,11 @@ export function createOffscreenController({
       targetLanguageCode: GEMINI_CONFIG.TARGET_LANGUAGE_CODE,
       onStatus: (status) => {
         if (isStopping) return;
+        currentStatus = status;
+        currentError = status === STATUS.ERROR ? lastError : null;
         onStatus({
           status,
-          error: status === STATUS.ERROR ? lastError : null,
+          error: currentError,
         });
       },
       onAudio: ({ mimeType, data }) => {
@@ -146,6 +168,8 @@ export function createOffscreenController({
       },
       onError: (errorMessage) => {
         lastError = errorMessage;
+        currentStatus = STATUS.ERROR;
+        currentError = errorMessage;
         onStatus({ status: STATUS.ERROR, error: errorMessage });
       },
     });
@@ -164,5 +188,6 @@ export function createOffscreenController({
     stop,
     setVolumes,
     getVolumes,
+    getState,
   };
 }

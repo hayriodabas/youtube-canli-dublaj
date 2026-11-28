@@ -3,33 +3,43 @@ import assert from 'node:assert/strict';
 import { createSessionController } from '../extension/src/background/session-controller.js';
 import { MSG, STATUS } from '../extension/src/shared/constants.js';
 
+function createMemoryStorage(initial = {}) {
+  let store = { ...initial };
+  return {
+    async get(keys) {
+      const res = {};
+      for (const k of keys) {
+        if (k in store) res[k] = store[k];
+      }
+      return res;
+    },
+    async set(vals) {
+      store = { ...store, ...vals };
+    },
+  };
+}
+
 function createHarness(overrides = {}) {
   const sentMessages = [];
   const tabMessages = [];
-  let offscreenOpen = false;
-  let stored = {
-    apiKey: 'AIzaTestKey123456',
-    originalVolume: 0,
-    dubVolume: 100,
-    ...(overrides.stored || {}),
-  };
+  let offscreenOpen = overrides.offscreenOpen ?? false;
+  const storage =
+    overrides.storage ||
+    createMemoryStorage({
+      apiKey: 'AIzaTestKey123456',
+      originalVolume: 0,
+      dubVolume: 100,
+      ...(overrides.stored || {}),
+    });
+  const sessionStorage = overrides.sessionStorage || createMemoryStorage();
 
   const deps = {
-    storage: {
-      async get(keys) {
-        const res = {};
-        for (const k of keys) {
-          if (k in stored) res[k] = stored[k];
-        }
-        return res;
-      },
-      async set(vals) {
-        stored = { ...stored, ...vals };
-      },
-    },
+    storage,
+    sessionStorage,
     getTab: async (tabId) => overrides.tab ?? { id: tabId, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
     getActiveTab: async () => overrides.tab ?? { id: 42, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
     getMediaStreamId: async (tabId) => `stream-${tabId}`,
+    hasOffscreen: async () => offscreenOpen,
     ensureOffscreen: async () => {
       offscreenOpen = true;
     },
@@ -38,6 +48,10 @@ function createHarness(overrides = {}) {
     },
     sendRuntimeMessage: async (msg) => {
       sentMessages.push(msg);
+      if (overrides.onRuntimeMessage) {
+        return overrides.onRuntimeMessage(msg);
+      }
+      return undefined;
     },
     sendTabMessage: async (tabId, msg) => {
       tabMessages.push({ tabId, msg });
@@ -46,6 +60,7 @@ function createHarness(overrides = {}) {
 
   return {
     controller: createSessionController(deps),
+    deps,
     sentMessages,
     tabMessages,
     isOffscreenOpen: () => offscreenOpen,
@@ -117,4 +132,59 @@ test('updateVolumes saves settings and forwards live levels when session is acti
       (m) => m.type === MSG.OFFSCREEN_VOLUMES && m.originalVolume === 15 && m.dubVolume === 135,
     ),
   );
+});
+
+test('restarted service worker restores active state from sessionStorage and stops dubbing cleanly', async () => {
+  const sessionStorage = createMemoryStorage();
+  const storage = createMemoryStorage({
+    apiKey: 'AIzaTestKey123456',
+    originalVolume: 0,
+    dubVolume: 100,
+  });
+
+  const firstRun = createHarness({ storage, sessionStorage });
+  await firstRun.controller.startForTab({ tabId: 42, streamId: 's-42' });
+  await firstRun.controller.handleOffscreenStatus({ status: STATUS.ACTIVE });
+
+  // Simulate Chrome MV3 terminating and respawning the service worker while offscreen keeps running.
+  const secondRun = createHarness({
+    storage,
+    sessionStorage,
+    offscreenOpen: true,
+  });
+  const synced = await secondRun.controller.getSyncedState();
+  assert.equal(synced.status, STATUS.ACTIVE);
+  assert.equal(synced.tabId, 42);
+
+  const stopRes = await secondRun.controller.stop();
+  assert.equal(stopRes.ok, true);
+  assert.equal(stopRes.state.status, STATUS.IDLE);
+  assert.equal(secondRun.isOffscreenOpen(), false);
+  assert.ok(secondRun.sentMessages.some((m) => m.type === MSG.OFFSCREEN_STOP));
+});
+
+test('getSyncedState recovers state from live offscreen when sessionStorage is empty and heals if offscreen vanished', async () => {
+  const recovered = createHarness({
+    offscreenOpen: true,
+    onRuntimeMessage: async (msg) => {
+      if (msg.type === MSG.OFFSCREEN_GET_STATUS) {
+        return { status: STATUS.ACTIVE, tabId: 42, error: null };
+      }
+      return undefined;
+    },
+  });
+  const recState = await recovered.controller.getSyncedState();
+  assert.equal(recState.status, STATUS.ACTIVE);
+  assert.equal(recState.tabId, 42);
+
+  const staleSession = createMemoryStorage({
+    sessionState: { status: STATUS.ACTIVE, tabId: 42, error: null },
+  });
+  const vanished = createHarness({
+    sessionStorage: staleSession,
+    offscreenOpen: false,
+  });
+  const healed = await vanished.controller.getSyncedState();
+  assert.equal(healed.status, STATUS.IDLE);
+  assert.equal(healed.tabId, null);
 });

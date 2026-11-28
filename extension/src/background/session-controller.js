@@ -1,12 +1,24 @@
 import { MSG, STATUS } from '../shared/constants.js';
 import { isYouTubeUrl, loadSettings, saveSettings, validateApiKey } from '../shared/settings.js';
 
+const SESSION_STATE_KEY = 'sessionState';
+
+function isRunningStatus(status) {
+  return (
+    status === STATUS.CONNECTING ||
+    status === STATUS.ACTIVE ||
+    status === STATUS.RECONNECTING
+  );
+}
+
 /** Coordinates tab capture, offscreen audio lifecycle, and badge updates. */
 export function createSessionController({
   storage,
+  sessionStorage = null,
   getTab,
   getActiveTab,
   getMediaStreamId,
+  hasOffscreen = async () => false,
   ensureOffscreen,
   closeOffscreen,
   sendRuntimeMessage,
@@ -17,9 +29,38 @@ export function createSessionController({
     tabId: null,
     error: null,
   };
+  let hydrated = false;
 
   function getState() {
     return { ...state };
+  }
+
+  async function persistState() {
+    if (!sessionStorage) return;
+    try {
+      await sessionStorage.set({ [SESSION_STATE_KEY]: { ...state } });
+    } catch {
+      // Session storage may be unavailable in limited contexts.
+    }
+  }
+
+  async function hydrateFromStorage() {
+    if (hydrated || !sessionStorage) {
+      hydrated = true;
+      return;
+    }
+    hydrated = true;
+    try {
+      const data = await sessionStorage.get([SESSION_STATE_KEY]);
+      const saved = data?.[SESSION_STATE_KEY];
+      if (saved && typeof saved === 'object') {
+        state.status = saved.status || STATUS.IDLE;
+        state.tabId = saved.tabId ?? null;
+        state.error = saved.error ?? null;
+      }
+    } catch {
+      // Fall back to default state.
+    }
   }
 
   async function notifyBadge(tabId, status, error = null) {
@@ -39,10 +80,44 @@ export function createSessionController({
     }
   }
 
+  async function getSyncedState() {
+    await hydrateFromStorage();
+    const offscreenOpen = await hasOffscreen();
+
+    if (offscreenOpen) {
+      if (!isRunningStatus(state.status)) {
+        try {
+          const live = await sendRuntimeMessage({ type: MSG.OFFSCREEN_GET_STATUS });
+          if (live && isRunningStatus(live.status)) {
+            state.status = live.status;
+            state.tabId = live.tabId ?? state.tabId;
+            state.error = live.error ?? null;
+            await persistState();
+          }
+        } catch {
+          // Offscreen exists without responding; allow stop path when needed.
+        }
+      }
+    } else if (isRunningStatus(state.status)) {
+      const previousTabId = state.tabId;
+      state.status = STATUS.IDLE;
+      state.tabId = null;
+      state.error = null;
+      await persistState();
+      await notifyBadge(previousTabId, STATUS.IDLE, null);
+    }
+
+    return getState();
+  }
+
   async function stop() {
+    await hydrateFromStorage();
     const previousTabId = state.tabId;
     try {
-      await sendRuntimeMessage({ type: MSG.OFFSCREEN_STOP });
+      await Promise.race([
+        sendRuntimeMessage({ type: MSG.OFFSCREEN_STOP }),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]);
     } catch {
       // Offscreen document may already be closed.
     }
@@ -50,12 +125,14 @@ export function createSessionController({
     state.status = STATUS.IDLE;
     state.tabId = null;
     state.error = null;
+    await persistState();
     await notifyBadge(previousTabId, STATUS.IDLE, null);
     await notifyRuntimeState();
     return { ok: true, state: getState() };
   }
 
   async function startForTab({ tabId = null, streamId = null } = {}) {
+    await getSyncedState();
     const tab = tabId ? await getTab(tabId) : await getActiveTab();
     if (!tab || !isYouTubeUrl(tab.url)) {
       const error = 'Lütfen bir YouTube sekmesi açıkken dublajı başlatın.';
@@ -68,7 +145,7 @@ export function createSessionController({
       return { ok: false, error: keyCheck.reason, state: getState() };
     }
 
-    if (state.tabId !== null) {
+    if (state.tabId !== null || (await hasOffscreen())) {
       await stop();
     }
 
@@ -82,6 +159,7 @@ export function createSessionController({
     state.status = STATUS.CONNECTING;
     state.tabId = tab.id;
     state.error = null;
+    await persistState();
 
     try {
       await sendRuntimeMessage({
@@ -93,6 +171,7 @@ export function createSessionController({
     } catch (err) {
       state.status = STATUS.IDLE;
       state.tabId = null;
+      await persistState();
       await closeOffscreen();
       return { ok: false, error: err?.message || 'Ses işleyici başlatılamadı.', state: getState() };
     }
@@ -104,18 +183,15 @@ export function createSessionController({
   }
 
   async function toggleForTab({ tabId = null, streamId = null } = {}) {
-    const isRunning =
-      state.status === STATUS.CONNECTING ||
-      state.status === STATUS.ACTIVE ||
-      state.status === STATUS.RECONNECTING;
-
-    if (isRunning) {
+    const synced = await getSyncedState();
+    if (isRunningStatus(synced.status) || (await hasOffscreen())) {
       return stop();
     }
     return startForTab({ tabId, streamId });
   }
 
   async function handleOffscreenStatus({ status, error = null }) {
+    await hydrateFromStorage();
     const currentTabId = state.tabId;
     state.status = status;
     state.error = error;
@@ -125,11 +201,13 @@ export function createSessionController({
       state.tabId = null;
       await closeOffscreen();
     }
+    await persistState();
     await notifyRuntimeState();
     return getState();
   }
 
   async function handleTabRemoved(closedTabId) {
+    await hydrateFromStorage();
     if (state.tabId === closedTabId) {
       return stop();
     }
@@ -137,6 +215,7 @@ export function createSessionController({
   }
 
   async function updateVolumes(partial) {
+    await getSyncedState();
     const next = await saveSettings(storage, partial);
     if (state.tabId !== null && state.status !== STATUS.IDLE) {
       try {
@@ -154,6 +233,7 @@ export function createSessionController({
 
   return {
     getState,
+    getSyncedState,
     startForTab,
     stop,
     toggleForTab,

@@ -34,7 +34,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.type === MSG.OFFSCREEN_START) {
     controller
-      .start({ streamId: message.streamId, settings: message.settings })
+      .start({
+        streamId: message.streamId,
+        tabId: message.tabId ?? null,
+        settings: message.settings,
+      })
       .then(() => sendResponse({ ok: true }))
       .catch((err) => {
         chrome.runtime
@@ -47,6 +51,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         sendResponse({ ok: false, error: err.message });
       });
     return true;
+  }
+
+  if (message.type === MSG.OFFSCREEN_GET_STATUS) {
+    sendResponse(controller.getState());
+    return false;
   }
 
   if (message.type === MSG.OFFSCREEN_STOP) {

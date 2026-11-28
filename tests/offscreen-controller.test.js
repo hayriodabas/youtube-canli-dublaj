@@ -114,11 +114,13 @@ test('offscreen-controller routes stream, forwards PCM chunks, updates volumes, 
 
   await controller.start({
     streamId: 'tab-1',
+    tabId: 42,
     settings: { apiKey: 'AIzaTestKey123456', originalVolume: 15, dubVolume: 150 },
   });
 
   assert.equal(fakeGemini.connected, true);
   assert.equal(statuses.at(-1).status, STATUS.ACTIVE);
+  assert.deepEqual(controller.getState(), { status: STATUS.ACTIVE, tabId: 42, error: null });
   assert.equal(controller.getVolumes().originalGain, 0.15);
   assert.equal(controller.getVolumes().dubGain, 1.5);
 

@@ -42,12 +42,14 @@ function getMediaStreamId(tabId) {
 
 const controller = createSessionController({
   storage: chrome.storage.local,
+  sessionStorage: chrome.storage.session,
   getTab: (tabId) => chrome.tabs.get(tabId),
   getActiveTab: async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     return tab || null;
   },
   getMediaStreamId,
+  hasOffscreen: hasOffscreenDocument,
   ensureOffscreen,
   closeOffscreen,
   sendRuntimeMessage: (msg) => chrome.runtime.sendMessage(msg),
@@ -71,8 +73,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!type) return false;
 
   if (type === MSG.GET_STATE) {
-    sendResponse(controller.getState());
-    return false;
+    controller
+      .getSyncedState()
+      .then(sendResponse)
+      .catch(() => sendResponse(controller.getState()));
+    return true;
   }
 
   if (type === MSG.START_DUBBING) {
