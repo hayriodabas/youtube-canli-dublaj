@@ -10,7 +10,7 @@
     <header class="header">
       <div>
         <h1>YouTube Canlı Dublaj</h1>
-        <p class="subtitle">Gemini 3.5 Live Translate · Türkçe · v1.1</p>
+        <p class="subtitle">Gemini 3.5 Live Translate · Türkçe · v1.2</p>
       </div>
       <span id="status-pill" class="status-pill" data-status="idle">Hazır</span>
     </header>
@@ -40,7 +40,11 @@
         <span id="dub-volume-val" class="val">%100</span>
       </div>
       <input id="dub-volume" type="range" min="0" max="200" step="5" value="100">
-      <p class="hint">Video sesini YouTube'dan değil, yukarıdaki ayardan kısın.</p>
+      <label class="toggle-row" for="speech-isolation">
+        <input id="speech-isolation" type="checkbox" checked>
+        <span>Konuşma odaklı filtre (müzik/gürültü azalt)</span>
+      </label>
+      <p class="hint">Video sesini YouTube'dan değil, yukarıdaki ayardan kısın. Dublaj çıkışında ses dengeleyici (limiter) aktiftir.</p>
     </section>
 
     <section class="card">

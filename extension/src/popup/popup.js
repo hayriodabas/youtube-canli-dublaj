@@ -12,6 +12,7 @@ const el = {
   originalValue: document.getElementById('original-volume-val'),
   dubSlider: document.getElementById('dub-volume'),
   dubValue: document.getElementById('dub-volume-val'),
+  speechIsolationCheck: document.getElementById('speech-isolation'),
   apiKeyInput: document.getElementById('api-key'),
   toggleKeyVisibility: document.getElementById('toggle-key-vis'),
   saveKeyBtn: document.getElementById('save-key-btn'),
@@ -103,6 +104,7 @@ function render(snapshot) {
 
   el.dubSlider.value = String(dub);
   el.dubValue.textContent = `%${dub}`;
+  el.speechIsolationCheck.checked = snapshot.settings.speechIsolation !== false;
 }
 
 async function boot() {
@@ -144,6 +146,11 @@ async function boot() {
   el.dubSlider.addEventListener('input', async () => {
     const val = Number(el.dubSlider.value);
     await controller.updateVolumes({ dubVolume: val });
+    render(controller.getSnapshot());
+  });
+
+  el.speechIsolationCheck.addEventListener('change', async () => {
+    await controller.updateVolumes({ speechIsolation: el.speechIsolationCheck.checked });
     render(controller.getSnapshot());
   });
 

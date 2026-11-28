@@ -6,18 +6,64 @@ import { int16ToBase64 } from '../extension/src/audio/pcm-codec.js';
 
 function createFakeAudioEnv() {
   const nodes = [];
+  const gains = [];
+  const compressors = [];
+  const filters = [];
   const tracksStopped = [];
 
   class FakeGainNode {
     constructor() {
       this.gain = { value: 1 };
       this.connectedTo = [];
+      this.disconnected = false;
+      gains.push(this);
     }
     connect(target) {
       this.connectedTo.push(target);
       return target;
     }
-    disconnect() {}
+    disconnect() {
+      this.disconnected = true;
+    }
+  }
+
+  class FakeBiquadFilterNode {
+    constructor() {
+      this.type = 'lowpass';
+      this.frequency = { value: 350 };
+      this.Q = { value: 1 };
+      this.gain = { value: 0 };
+      this.connectedTo = [];
+      this.disconnected = false;
+      filters.push(this);
+    }
+    connect(target) {
+      this.connectedTo.push(target);
+      return target;
+    }
+    disconnect() {
+      this.disconnected = true;
+    }
+  }
+
+  class FakeCompressorNode {
+    constructor() {
+      this.threshold = { value: -24 };
+      this.knee = { value: 30 };
+      this.ratio = { value: 12 };
+      this.attack = { value: 0.003 };
+      this.release = { value: 0.25 };
+      this.connectedTo = [];
+      this.disconnected = false;
+      compressors.push(this);
+    }
+    connect(target) {
+      this.connectedTo.push(target);
+      return target;
+    }
+    disconnect() {
+      this.disconnected = true;
+    }
   }
 
   class FakeWorkletNode {
@@ -51,6 +97,12 @@ function createFakeAudioEnv() {
     createGain() {
       return new FakeGainNode();
     },
+    createBiquadFilter() {
+      return new FakeBiquadFilterNode();
+    },
+    createDynamicsCompressor() {
+      return new FakeCompressorNode();
+    },
     async resume() {},
     async close() {
       this.state = 'closed';
@@ -71,6 +123,9 @@ function createFakeAudioEnv() {
     audioCtx,
     FakeWorkletNode,
     nodes,
+    gains,
+    filters,
+    compressors,
     stream,
     tracksStopped,
   };
@@ -124,6 +179,40 @@ test('offscreen-controller routes stream, forwards PCM chunks, updates volumes, 
   assert.equal(controller.getVolumes().originalGain, 0.15);
   assert.equal(controller.getVolumes().dubGain, 1.5);
 
+  // Limiter routes playback gain -> DynamicsCompressor -> destination
+  assert.equal(env.compressors.length, 1);
+  const limiter = env.compressors[0];
+  const dubGain = env.gains[1];
+  assert.equal(dubGain.connectedTo[0], limiter);
+  assert.equal(limiter.connectedTo[0], env.audioCtx.destination);
+  assert.equal(limiter.threshold.value, -4);
+  assert.equal(limiter.knee.value, 6);
+  assert.equal(limiter.ratio.value, 12);
+  assert.equal(limiter.attack.value, 0.003);
+  assert.equal(limiter.release.value, 0.15);
+
+  // Speech isolation preprocessing chain: highpass -> presence peaking -> lowpass -> captureNode
+  assert.equal(env.filters.length, 3);
+  const [hp, presence, lp] = env.filters;
+  assert.equal(hp.type, 'highpass');
+  assert.equal(hp.frequency.value, 85);
+  assert.equal(presence.type, 'peaking');
+  assert.equal(presence.frequency.value, 2500);
+  assert.equal(presence.gain.value, 3.5);
+  assert.equal(lp.type, 'lowpass');
+  assert.equal(lp.frequency.value, 7200);
+  assert.equal(hp.connectedTo[0], presence);
+  assert.equal(presence.connectedTo[0], lp);
+
+  // Live toggle speechIsolation off -> flat/transparent EQ and notifies capture worklet
+  controller.setVolumes({ originalVolume: 0, dubVolume: 90, speechIsolation: false });
+  assert.equal(hp.frequency.value, 20);
+  assert.equal(presence.gain.value, 0);
+  assert.equal(lp.frequency.value, 7800);
+  const captureNodeCheck = env.nodes.find((n) => n.name === 'dub-capture-processor');
+  assert.equal(captureNodeCheck.posted.at(-1).msg.type, 'speech-isolation');
+  assert.equal(captureNodeCheck.posted.at(-1).msg.enabled, false);
+
   const captureNode = env.nodes.find((n) => n.name === 'dub-capture-processor');
   const playbackNode = env.nodes.find((n) => n.name === 'dub-playback-processor');
 
@@ -150,6 +239,7 @@ test('offscreen-controller routes stream, forwards PCM chunks, updates volumes, 
 
   await controller.stop();
   assert.equal(fakeGemini.disconnected, true);
+  assert.equal(limiter.disconnected, true);
   assert.equal(env.tracksStopped.length, 1);
   assert.equal(env.audioCtx.state, 'closed');
 });

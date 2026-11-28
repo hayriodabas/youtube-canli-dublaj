@@ -40,6 +40,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   apiKey: '',
   originalVolume: 0,
   dubVolume: 100,
+  speechIsolation: true,
 });
 
-export const STORAGE_KEYS = ['apiKey', 'originalVolume', 'dubVolume'];
+export const STORAGE_KEYS = ['apiKey', 'originalVolume', 'dubVolume', 'speechIsolation'];

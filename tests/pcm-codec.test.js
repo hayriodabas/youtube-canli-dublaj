@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PcmRingBuffer,
+  applySoftNoiseGate,
   base64ToInt16,
   downsampleFloat32ToInt16,
   int16ToBase64,
@@ -75,4 +76,14 @@ test('PcmRingBuffer drops oldest samples on overflow and clears on flush', () =>
   assert.equal(ring.bufferedSamples, 1200);
   ring.clear();
   assert.equal(ring.bufferedSamples, 0);
+});
+
+test('applySoftNoiseGate suppresses low background noise floor while keeping speech intact', () => {
+  const quietNoise = new Float32Array(128).fill(0.002);
+  const gatedNoise = applySoftNoiseGate(quietNoise, 0.008);
+  assert.ok(Math.abs(gatedNoise[0]) < 0.0005, 'low background noise should be heavily attenuated');
+
+  const speech = new Float32Array(128).fill(0.25);
+  const gatedSpeech = applySoftNoiseGate(speech, 0.008);
+  assert.equal(gatedSpeech[0], 0.25);
 });

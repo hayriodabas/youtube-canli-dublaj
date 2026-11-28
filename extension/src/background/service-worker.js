@@ -135,6 +135,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .updateVolumes({
         originalVolume: message.originalVolume,
         dubVolume: message.dubVolume,
+        ...(typeof message.speechIsolation === 'boolean'
+          ? { speechIsolation: message.speechIsolation }
+          : {}),
       })
       .then((settings) => sendResponse({ ok: true, settings }))
       .catch((err) => sendResponse({ ok: false, error: err.message }));

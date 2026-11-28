@@ -26,12 +26,17 @@ test('constants define gemini-3.5-live-translate-preview and Turkish target', ()
 test('normalizeSettings applies defaults and clamps volume bounds', () => {
   assert.deepEqual(normalizeSettings(), DEFAULT_SETTINGS);
   assert.deepEqual(
-    normalizeSettings({ apiKey: '  AIza1234567890  ', originalVolume: -15, dubVolume: 260 }),
-    { apiKey: 'AIza1234567890', originalVolume: 0, dubVolume: 200 },
+    normalizeSettings({
+      apiKey: '  AIza1234567890  ',
+      originalVolume: -15,
+      dubVolume: 260,
+      speechIsolation: false,
+    }),
+    { apiKey: 'AIza1234567890', originalVolume: 0, dubVolume: 200, speechIsolation: false },
   );
   assert.deepEqual(
     normalizeSettings({ apiKey: null, originalVolume: 'abc', dubVolume: 85 }),
-    { apiKey: '', originalVolume: 0, dubVolume: 85 },
+    { apiKey: '', originalVolume: 0, dubVolume: 85, speechIsolation: true },
   );
 });
 
@@ -82,6 +87,7 @@ test('loadSettings and saveSettings persist normalized values in storage', async
     apiKey: 'AIzaSyRealKey9999',
     originalVolume: 15,
     dubVolume: 140,
+    speechIsolation: true,
   });
 
   const reloaded = await loadSettings(fakeStorage);

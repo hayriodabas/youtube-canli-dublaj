@@ -15,6 +15,8 @@ YouTube sekmesindeki video sesini `models/gemini-3.5-live-translate-preview` mod
 2. Bir YouTube videosu açın.
 3. Uzantı penceresinden **Türkçe Dublajı Başlat** düğmesine tıklayın veya klavyede `Alt+Shift+D` (`Option+Shift+D`) kısayolunu kullanın.
 4. Orijinal video sesini **Tamamen Kıs (%0)** veya **Arka Planda Duy (%15)** seçenekleriyle ya da kaydırıcıyla ayarlayın.
+5. **Konuşma odaklı filtre** (varsayılan açık) Gemini'ye giden yakalama sesinden bas/müzik gürültüsünü azaltır; dublaj çıkışında ani ses patlamalarını önleyen **ses dengeleyici (limiter)** otomatik çalışır.
+6. Dublajı durdurmak için penceredeki **■ Dublajı Durdur** düğmesini, YouTube oynatıcısındaki yeşil rozetin **Durdur** düğmesini veya `Alt+Shift+D` (`Option+Shift+D`) kısayolunu kullanın.
 
 > Not: Videonun sesini YouTube oynatıcısından sessize almayın; sessiz olursa Chrome sekmeden ses yakalayamaz. Orijinal sesi kısmak için uzantı penceresindeki ayarı kullanın.
 

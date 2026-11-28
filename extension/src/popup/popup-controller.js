@@ -112,6 +112,7 @@ export function createPopupController({
       type: MSG.UPDATE_VOLUMES,
       originalVolume: settings.originalVolume,
       dubVolume: settings.dubVolume,
+      speechIsolation: settings.speechIsolation,
     });
     return { ok: true, settings: { ...settings } };
   }

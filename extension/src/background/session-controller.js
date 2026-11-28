@@ -273,6 +273,7 @@ export function createSessionController({
           type: MSG.OFFSCREEN_VOLUMES,
           originalVolume: next.originalVolume,
           dubVolume: next.dubVolume,
+          speechIsolation: next.speechIsolation,
         });
       } catch {
         // Offscreen document may be closing.

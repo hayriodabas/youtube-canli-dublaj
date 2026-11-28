@@ -22,6 +22,10 @@ export function createOffscreenController({
   let sourceNode = null;
   let originalGainNode = null;
   let dubGainNode = null;
+  let dubLimiterNode = null;
+  let highpassFilter = null;
+  let presenceFilter = null;
+  let lowpassFilter = null;
   let captureNode = null;
   let playbackNode = null;
   let geminiClient = null;
@@ -29,6 +33,24 @@ export function createOffscreenController({
   let currentStatus = STATUS.IDLE;
   let currentTabId = null;
   let currentError = null;
+  let currentSpeechIsolation = true;
+
+  function applySpeechIsolationFilters(enabled) {
+    currentSpeechIsolation = Boolean(enabled);
+    if (highpassFilter) {
+      highpassFilter.frequency.value = currentSpeechIsolation ? 85 : 20;
+    }
+    if (presenceFilter) {
+      presenceFilter.gain.value = currentSpeechIsolation ? 3.5 : 0;
+    }
+    if (lowpassFilter) {
+      lowpassFilter.frequency.value = currentSpeechIsolation ? 7200 : 7800;
+    }
+    captureNode?.port.postMessage({
+      type: 'speech-isolation',
+      enabled: currentSpeechIsolation,
+    });
+  }
 
   function getState() {
     return {
@@ -38,13 +60,21 @@ export function createOffscreenController({
     };
   }
 
-  function setVolumes({ originalVolume, dubVolume }) {
-    const normalized = normalizeSettings({ originalVolume, dubVolume });
+  function setVolumes({ originalVolume, dubVolume, speechIsolation }) {
+    const normalized = normalizeSettings({
+      originalVolume,
+      dubVolume,
+      speechIsolation:
+        typeof speechIsolation === 'boolean' ? speechIsolation : currentSpeechIsolation,
+    });
     if (originalGainNode) {
       originalGainNode.gain.value = normalized.originalVolume / 100;
     }
     if (dubGainNode) {
       dubGainNode.gain.value = normalized.dubVolume / 100;
+    }
+    if (typeof speechIsolation === 'boolean') {
+      applySpeechIsolationFilters(normalized.speechIsolation);
     }
   }
 
@@ -52,6 +82,7 @@ export function createOffscreenController({
     return {
       originalGain: originalGainNode ? originalGainNode.gain.value : 0,
       dubGain: dubGainNode ? dubGainNode.gain.value : 1,
+      speechIsolation: currentSpeechIsolation,
     };
   }
 
@@ -71,6 +102,18 @@ export function createOffscreenController({
         captureNode.disconnect();
         captureNode = null;
       }
+      if (highpassFilter) {
+        highpassFilter.disconnect();
+        highpassFilter = null;
+      }
+      if (presenceFilter) {
+        presenceFilter.disconnect();
+        presenceFilter = null;
+      }
+      if (lowpassFilter) {
+        lowpassFilter.disconnect();
+        lowpassFilter = null;
+      }
       if (playbackNode) {
         playbackNode.port.postMessage({ type: 'clear' });
         playbackNode.disconnect();
@@ -87,6 +130,10 @@ export function createOffscreenController({
       if (dubGainNode) {
         dubGainNode.disconnect();
         dubGainNode = null;
+      }
+      if (dubLimiterNode) {
+        dubLimiterNode.disconnect();
+        dubLimiterNode = null;
       }
       if (stream) {
         for (const track of stream.getTracks()) {
@@ -112,6 +159,7 @@ export function createOffscreenController({
     currentTabId = tabId;
     currentStatus = STATUS.CONNECTING;
     currentError = null;
+    currentSpeechIsolation = normalized.speechIsolation;
 
     stream = await getTabAudioStream(streamId);
     audioCtx = createAudioContext();
@@ -129,9 +177,35 @@ export function createOffscreenController({
     originalGainNode.connect(audioCtx.destination);
 
     captureNode = createWorkletNode(audioCtx, 'dub-capture-processor', {
-      processorOptions: { batchSize: 1024, targetSampleRate: GEMINI_CONFIG.INPUT_SAMPLE_RATE },
+      processorOptions: {
+        batchSize: 1024,
+        targetSampleRate: GEMINI_CONFIG.INPUT_SAMPLE_RATE,
+        speechIsolation: normalized.speechIsolation,
+      },
     });
-    sourceNode.connect(captureNode);
+
+    if (typeof audioCtx.createBiquadFilter === 'function') {
+      highpassFilter = audioCtx.createBiquadFilter();
+      highpassFilter.type = 'highpass';
+      highpassFilter.Q.value = 0.707;
+
+      presenceFilter = audioCtx.createBiquadFilter();
+      presenceFilter.type = 'peaking';
+      presenceFilter.frequency.value = 2500;
+      presenceFilter.Q.value = 1.0;
+
+      lowpassFilter = audioCtx.createBiquadFilter();
+      lowpassFilter.type = 'lowpass';
+      lowpassFilter.Q.value = 0.707;
+
+      applySpeechIsolationFilters(normalized.speechIsolation);
+      sourceNode.connect(highpassFilter);
+      highpassFilter.connect(presenceFilter);
+      presenceFilter.connect(lowpassFilter);
+      lowpassFilter.connect(captureNode);
+    } else {
+      sourceNode.connect(captureNode);
+    }
 
     playbackNode = createWorkletNode(audioCtx, 'dub-playback-processor', {
       processorOptions: { sourceSampleRate: GEMINI_CONFIG.OUTPUT_SAMPLE_RATE },
@@ -139,7 +213,19 @@ export function createOffscreenController({
     dubGainNode = audioCtx.createGain();
     dubGainNode.gain.value = normalized.dubVolume / 100;
     playbackNode.connect(dubGainNode);
-    dubGainNode.connect(audioCtx.destination);
+
+    if (typeof audioCtx.createDynamicsCompressor === 'function') {
+      dubLimiterNode = audioCtx.createDynamicsCompressor();
+      dubLimiterNode.threshold.value = -4;
+      dubLimiterNode.knee.value = 6;
+      dubLimiterNode.ratio.value = 12;
+      dubLimiterNode.attack.value = 0.003;
+      dubLimiterNode.release.value = 0.15;
+      dubGainNode.connect(dubLimiterNode);
+      dubLimiterNode.connect(audioCtx.destination);
+    } else {
+      dubGainNode.connect(audioCtx.destination);
+    }
 
     let lastError = null;
     geminiClient = createGeminiClient({

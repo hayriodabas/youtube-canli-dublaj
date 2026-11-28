@@ -1,4 +1,4 @@
-import { downsampleFloat32ToInt16, mixChannelsToMono } from './pcm-codec.js';
+import { applySoftNoiseGate, downsampleFloat32ToInt16, mixChannelsToMono } from './pcm-codec.js';
 
 const DEFAULT_BATCH_SIZE = 1024;
 const TARGET_SAMPLE_RATE = 16000;
@@ -9,13 +9,17 @@ class DubCaptureProcessor extends AudioWorkletProcessor {
     const opts = options.processorOptions || {};
     this._targetRate = opts.targetSampleRate || TARGET_SAMPLE_RATE;
     this._batchSize = opts.batchSize || DEFAULT_BATCH_SIZE;
+    this._speechIsolation = opts.speechIsolation !== false;
     this._resamplerState = { offset: 0 };
     this._pending = new Int16Array(this._batchSize);
     this._pendingCount = 0;
 
     this.port.onmessage = (event) => {
-      if (event?.data?.type === 'flush') {
+      const msg = event?.data;
+      if (msg?.type === 'flush') {
         this._flushPending();
+      } else if (msg?.type === 'speech-isolation') {
+        this._speechIsolation = Boolean(msg.enabled);
       }
     };
   }
@@ -38,7 +42,8 @@ class DubCaptureProcessor extends AudioWorkletProcessor {
       return true;
     }
 
-    const mono = mixChannelsToMono(channels);
+    const monoRaw = mixChannelsToMono(channels);
+    const mono = this._speechIsolation ? applySoftNoiseGate(monoRaw) : monoRaw;
     const { pcm } = downsampleFloat32ToInt16(
       mono,
       sampleRate,

@@ -19,6 +19,32 @@ export function mixChannelsToMono(channels) {
   return mono;
 }
 
+/** Softly attenuate very quiet steady background noise below threshold while keeping speech untouched. */
+export function applySoftNoiseGate(monoFloat32, threshold = 0.008) {
+  const len = monoFloat32 ? monoFloat32.length : 0;
+  if (len === 0 || threshold <= 0) {
+    return monoFloat32;
+  }
+
+  let sumSq = 0;
+  for (let i = 0; i < len; i += 1) {
+    const s = monoFloat32[i];
+    sumSq += s * s;
+  }
+  const rms = Math.sqrt(sumSq / len);
+  if (rms >= threshold) {
+    return monoFloat32;
+  }
+
+  const ratio = rms / threshold;
+  const gain = ratio * ratio;
+  const out = new Float32Array(len);
+  for (let i = 0; i < len; i += 1) {
+    out[i] = monoFloat32[i] * gain;
+  }
+  return out;
+}
+
 /** Downsample mono Float32 samples into signed 16-bit PCM using fractional phase state. */
 export function downsampleFloat32ToInt16(
   float32Input,

@@ -75,6 +75,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     controller.setVolumes({
       originalVolume: message.originalVolume,
       dubVolume: message.dubVolume,
+      speechIsolation: message.speechIsolation,
     });
     sendResponse({ ok: true });
     return false;

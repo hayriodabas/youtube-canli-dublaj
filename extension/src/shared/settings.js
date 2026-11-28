@@ -16,6 +16,10 @@ export function normalizeSettings(raw = {}) {
     apiKey,
     originalVolume: clampInt(source.originalVolume, 0, 100, DEFAULT_SETTINGS.originalVolume),
     dubVolume: clampInt(source.dubVolume, 0, 200, DEFAULT_SETTINGS.dubVolume),
+    speechIsolation:
+      typeof source.speechIsolation === 'boolean'
+        ? source.speechIsolation
+        : DEFAULT_SETTINGS.speechIsolation,
   };
 }
 
