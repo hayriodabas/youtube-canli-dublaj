@@ -1,0 +1,11 @@
+{
+  "name": "youtube-canli-dublaj",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "YouTube videolarını Gemini 3.5 Live Translate Preview ile canlı Türkçe dublaja çeviren Chrome uzantısı",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "verify:manifest": "node -e \"import('node:fs').then(fs => { const m = JSON.parse(fs.readFileSync('extension/manifest.json', 'utf8')); console.log(m.name, m.manifest_version); })\""
+  }
+}
