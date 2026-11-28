@@ -1,4 +1,4 @@
-import { MSG } from '../shared/constants.js';
+import { MSG, TARGET } from '../shared/constants.js';
 import { createPopupController } from './popup-controller.js';
 
 const el = {
@@ -30,13 +30,47 @@ function getMediaStreamId(tabId) {
   });
 }
 
+function getCapturedTabs() {
+  return new Promise((resolve) => {
+    if (!chrome.tabCapture?.getCapturedTabs) {
+      resolve([]);
+      return;
+    }
+    chrome.tabCapture.getCapturedTabs((tabs) => {
+      if (chrome.runtime.lastError || !Array.isArray(tabs)) {
+        resolve([]);
+        return;
+      }
+      resolve(tabs);
+    });
+  });
+}
+
+async function hasOffscreen() {
+  if (!chrome.runtime?.getContexts) return false;
+  const contexts = await chrome.runtime.getContexts({
+    contextTypes: ['OFFSCREEN_DOCUMENT'],
+  });
+  return contexts.length > 0;
+}
+
+async function forceCloseOffscreen() {
+  if (await hasOffscreen()) {
+    await chrome.offscreen.closeDocument();
+  }
+}
+
 const controller = createPopupController({
   storage: chrome.storage.local,
+  sessionStorage: chrome.storage.session,
   getActiveTab: async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     return tab || null;
   },
   getMediaStreamId,
+  getCapturedTabs,
+  hasOffscreen,
+  forceCloseOffscreen,
   sendMessage: (msg) => chrome.runtime.sendMessage(msg),
 });
 
@@ -54,7 +88,7 @@ function render(snapshot) {
   el.statusPill.textContent = snapshot.statusLabel;
   el.statusPill.dataset.status = snapshot.state.status;
 
-  el.toggleBtn.textContent = snapshot.running ? 'Dublajı Durdur' : 'Türkçe Dublajı Başlat';
+  el.toggleBtn.textContent = snapshot.running ? '■ Dublajı Durdur' : 'Türkçe Dublajı Başlat';
   el.toggleBtn.classList.toggle('is-running', snapshot.running);
 
   el.tabWarning.hidden = snapshot.isYouTubeTab || snapshot.running;
@@ -132,6 +166,9 @@ async function boot() {
   });
 
   chrome.runtime.onMessage.addListener((msg) => {
+    if (msg?.target && msg.target !== TARGET.POPUP) {
+      return;
+    }
     if (msg?.type === MSG.STATE_CHANGED && msg.state) {
       render(controller.applyExternalState(msg.state));
     }

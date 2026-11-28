@@ -8,14 +8,22 @@ function createFakeDom({ hasPlayer = true, muted = false } = {}) {
     return {
       tagName: tag.toUpperCase(),
       id: '',
+      type: '',
       style: {},
       dataset: {},
       children: [],
+      listeners: {},
       textContent: '',
       removed: false,
       appendChild(child) {
         this.children.push(child);
         return child;
+      },
+      addEventListener(evt, fn) {
+        this.listeners[evt] = fn;
+      },
+      click() {
+        this.listeners.click?.({ stopPropagation() {}, preventDefault() {} });
       },
       remove() {
         this.removed = true;
@@ -44,23 +52,34 @@ function createFakeDom({ hasPlayer = true, muted = false } = {}) {
   return { doc, player, body, video };
 }
 
-test('badge-view mounts inside #movie_player, displays Turkish status, warns if muted, and removes on idle', () => {
+test('badge-view mounts inside #movie_player, displays Turkish status, warns if muted, stops on click, and removes on idle', () => {
   const { doc, player, video } = createFakeDom({ hasPlayer: true, muted: true });
-  const badge = createBadgeView(doc);
+  let stoppedCount = 0;
+  const badge = createBadgeView(doc, {
+    onStop: () => {
+      stoppedCount += 1;
+    },
+  });
 
   badge.update({ status: STATUS.ACTIVE });
   assert.equal(player.children.length, 1);
   const el = player.children[0];
   assert.equal(el.dataset.status, STATUS.ACTIVE);
-  assert.match(el.textContent, /Canlı Türkçe Dublaj/i);
-  assert.match(el.textContent, /sesi kapalı/i);
+  const labelNode = el.children[0];
+  const stopBtn = el.children[1];
+  assert.match(labelNode.textContent, /Canlı Türkçe Dublaj/i);
+  assert.match(labelNode.textContent, /sesi kapalı/i);
+  assert.equal(stopBtn.textContent, 'Durdur');
+
+  stopBtn.click();
+  assert.equal(stoppedCount, 1);
 
   video.muted = false;
   badge.update({ status: STATUS.RECONNECTING });
-  assert.match(el.textContent, /Yeniden bağlanıyor/i);
+  assert.match(labelNode.textContent, /Yeniden bağlanıyor/i);
 
   badge.update({ status: STATUS.ERROR, error: 'Bağlantı kesildi.' });
-  assert.match(el.textContent, /Bağlantı kesildi/i);
+  assert.match(labelNode.textContent, /Bağlantı kesildi/i);
 
   // Simulate SPA navigation detaching old player badge
   el.isConnected = false;

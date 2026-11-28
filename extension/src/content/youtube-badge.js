@@ -1,10 +1,16 @@
 (async () => {
-  const [{ MSG }, { createBadgeView }] = await Promise.all([
+  const [{ MSG, TARGET }, { createBadgeView }] = await Promise.all([
     import(chrome.runtime.getURL('src/shared/constants.js')),
     import(chrome.runtime.getURL('src/content/badge-view.js')),
   ]);
 
-  const badge = createBadgeView(document);
+  const badge = createBadgeView(document, {
+    onStop: () => {
+      chrome.runtime
+        .sendMessage({ target: TARGET.BACKGROUND, type: MSG.STOP_DUBBING })
+        .catch(() => {});
+    },
+  });
   let lastPayload = { status: 'idle', error: null };
 
   function refresh() {
@@ -22,7 +28,10 @@
   document.addEventListener('volumechange', refresh, true);
 
   try {
-    const state = await chrome.runtime.sendMessage({ type: MSG.GET_STATE });
+    const state = await chrome.runtime.sendMessage({
+      target: TARGET.BACKGROUND,
+      type: MSG.GET_STATE,
+    });
     if (state?.status) {
       lastPayload = { status: state.status, error: state.error ?? null };
       refresh();

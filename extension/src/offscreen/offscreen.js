@@ -1,4 +1,4 @@
-import { MSG, STATUS } from '../shared/constants.js';
+import { MSG, STATUS, TARGET } from '../shared/constants.js';
 import { createOffscreenController } from './offscreen-controller.js';
 
 const controller = createOffscreenController({
@@ -21,6 +21,7 @@ const controller = createOffscreenController({
   onStatus: ({ status, error }) => {
     chrome.runtime
       .sendMessage({
+        target: TARGET.BACKGROUND,
         type: MSG.OFFSCREEN_STATUS,
         status,
         error: error ?? null,
@@ -30,6 +31,9 @@ const controller = createOffscreenController({
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.target && message.target !== TARGET.OFFSCREEN) {
+    return false;
+  }
   if (!message?.type) return false;
 
   if (message.type === MSG.OFFSCREEN_START) {
@@ -43,6 +47,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       .catch((err) => {
         chrome.runtime
           .sendMessage({
+            target: TARGET.BACKGROUND,
             type: MSG.OFFSCREEN_STATUS,
             status: STATUS.ERROR,
             error: `Ses yakalama başlatılamadı: ${err.message}`,

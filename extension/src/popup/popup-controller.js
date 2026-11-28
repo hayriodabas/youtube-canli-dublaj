@@ -1,4 +1,4 @@
-import { MSG, STATUS } from '../shared/constants.js';
+import { MSG, STATUS, TARGET } from '../shared/constants.js';
 import {
   isYouTubeUrl,
   loadSettings,
@@ -29,20 +29,59 @@ export function isSessionRunning(status) {
 /** Coordinates popup state, settings persistence, presets, and dubbing toggle. */
 export function createPopupController({
   storage,
+  sessionStorage = null,
   getActiveTab,
   getMediaStreamId,
+  getCapturedTabs = async () => [],
+  hasOffscreen = async () => false,
+  forceCloseOffscreen = async () => {},
   sendMessage,
 }) {
   let settings = null;
   let state = { status: STATUS.IDLE, tabId: null, error: null };
   let activeTab = null;
 
+  async function detectGroundTruthRunning() {
+    const [capturedTabs, offscreenOpen, storedSession] = await Promise.all([
+      getCapturedTabs().catch(() => []),
+      hasOffscreen().catch(() => false),
+      sessionStorage ? sessionStorage.get(['sessionState']).catch(() => null) : Promise.resolve(null),
+    ]);
+
+    const activeCapture = Array.isArray(capturedTabs)
+      ? capturedTabs.find((t) => t && (t.status === 'active' || t.status === 'pending'))
+      : null;
+    const savedState = storedSession?.sessionState;
+
+    if (activeCapture || offscreenOpen) {
+      return {
+        status: isSessionRunning(savedState?.status) ? savedState.status : STATUS.ACTIVE,
+        tabId: activeCapture?.tabId ?? savedState?.tabId ?? activeTab?.id ?? null,
+        error: null,
+      };
+    }
+    return null;
+  }
+
   async function init() {
     settings = await loadSettings(storage);
     activeTab = await getActiveTab();
-    const remoteState = await sendMessage({ type: MSG.GET_STATE });
-    if (remoteState) {
+    let remoteState = null;
+    try {
+      remoteState = await sendMessage({ target: TARGET.BACKGROUND, type: MSG.GET_STATE });
+    } catch {
+      remoteState = null;
+    }
+
+    if (remoteState && isSessionRunning(remoteState.status)) {
       state = remoteState;
+    } else {
+      const truth = await detectGroundTruthRunning();
+      if (truth) {
+        state = truth;
+      } else if (remoteState) {
+        state = remoteState;
+      }
     }
     return getSnapshot();
   }
@@ -69,6 +108,7 @@ export function createPopupController({
   async function updateVolumes(partial) {
     settings = await saveSettings(storage, partial);
     await sendMessage({
+      target: TARGET.BACKGROUND,
       type: MSG.UPDATE_VOLUMES,
       originalVolume: settings.originalVolume,
       dubVolume: settings.dubVolume,
@@ -82,9 +122,19 @@ export function createPopupController({
 
   async function toggleDubbing() {
     if (isSessionRunning(state.status)) {
-      const res = await sendMessage({ type: MSG.STOP_DUBBING });
-      if (res?.state) state = res.state;
-      return { ok: Boolean(res?.ok), error: res?.error || null, snapshot: getSnapshot() };
+      try {
+        const res = await sendMessage({ target: TARGET.BACKGROUND, type: MSG.STOP_DUBBING });
+        if (res?.state) {
+          state = res.state;
+        } else {
+          state = { status: STATUS.IDLE, tabId: null, error: null };
+        }
+        return { ok: res?.ok !== false, error: res?.error || null, snapshot: getSnapshot() };
+      } catch {
+        await forceCloseOffscreen().catch(() => {});
+        state = { status: STATUS.IDLE, tabId: null, error: null };
+        return { ok: true, error: null, snapshot: getSnapshot() };
+      }
     }
 
     const tab = activeTab || (await getActiveTab());
@@ -102,8 +152,23 @@ export function createPopupController({
       return { ok: false, error: keyCheck.reason, snapshot: getSnapshot() };
     }
 
-    const streamId = await getMediaStreamId(tab.id);
+    let streamId;
+    try {
+      streamId = await getMediaStreamId(tab.id);
+    } catch (err) {
+      if (/active stream/i.test(err?.message || '')) {
+        state = { status: STATUS.ACTIVE, tabId: tab.id, error: null };
+        return {
+          ok: false,
+          error: 'Aktif dublaj algılandı. Kapatmak için "Dublajı Durdur" düğmesine basın.',
+          snapshot: getSnapshot(),
+        };
+      }
+      throw err;
+    }
+
     const res = await sendMessage({
+      target: TARGET.BACKGROUND,
       type: MSG.START_DUBBING,
       tabId: tab.id,
       streamId,

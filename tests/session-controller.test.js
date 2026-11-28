@@ -39,6 +39,7 @@ function createHarness(overrides = {}) {
     getTab: async (tabId) => overrides.tab ?? { id: tabId, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
     getActiveTab: async () => overrides.tab ?? { id: 42, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
     getMediaStreamId: async (tabId) => `stream-${tabId}`,
+    getCapturedTabs: async () => overrides.capturedTabs ?? [],
     hasOffscreen: async () => offscreenOpen,
     ensureOffscreen: async () => {
       offscreenOpen = true;
@@ -187,4 +188,61 @@ test('getSyncedState recovers state from live offscreen when sessionStorage is e
   const healed = await vanished.controller.getSyncedState();
   assert.equal(healed.status, STATUS.IDLE);
   assert.equal(healed.tabId, null);
+});
+
+test('getSyncedState treats live Chrome tabCapture or open offscreen as active even if offscreen status query fails', async () => {
+  const fromCapturedTabs = createHarness({
+    offscreenOpen: true,
+    capturedTabs: [{ tabId: 42, status: 'active' }],
+    onRuntimeMessage: async (msg) => {
+      if (msg.type === MSG.OFFSCREEN_GET_STATUS) {
+        throw new Error('no receiver');
+      }
+      return undefined;
+    },
+  });
+
+  const synced = await fromCapturedTabs.controller.getSyncedState();
+  assert.equal(synced.status, STATUS.ACTIVE);
+  assert.equal(synced.tabId, 42);
+
+  await fromCapturedTabs.controller.stop();
+  assert.equal(fromCapturedTabs.isOffscreenOpen(), false);
+  assert.ok(
+    fromCapturedTabs.tabMessages.some(
+      (entry) => entry.tabId === 42 && entry.msg.status === STATUS.IDLE,
+    ),
+  );
+});
+
+test('concurrent getSyncedState calls wait for single hydration promise without returning idle', async () => {
+  let resolveGet;
+  const slowSessionStorage = {
+    get() {
+      return new Promise((resolve) => {
+        resolveGet = () =>
+          resolve({ sessionState: { status: STATUS.ACTIVE, tabId: 77, error: null } });
+      });
+    },
+    async set() {},
+  };
+
+  const h = createHarness({
+    sessionStorage: slowSessionStorage,
+    offscreenOpen: true,
+  });
+
+  let p2Settled = false;
+  const p1 = h.controller.getSyncedState();
+  const p2 = h.controller.getSyncedState().then((res) => {
+    p2Settled = true;
+    return res;
+  });
+  await Promise.resolve();
+  assert.equal(p2Settled, false);
+  resolveGet();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1.status, STATUS.ACTIVE);
+  assert.equal(r2.status, STATUS.ACTIVE);
+  assert.equal(r2.tabId, 77);
 });

@@ -15,6 +15,12 @@ export const STATUS = Object.freeze({
   ERROR: 'error',
 });
 
+export const TARGET = Object.freeze({
+  BACKGROUND: 'background',
+  OFFSCREEN: 'offscreen',
+  POPUP: 'popup',
+});
+
 export const MSG = Object.freeze({
   START_DUBBING: 'START_DUBBING',
   STOP_DUBBING: 'STOP_DUBBING',

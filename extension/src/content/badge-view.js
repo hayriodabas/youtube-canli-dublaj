@@ -10,23 +10,28 @@ const BADGE_CONFIG = {
 };
 
 /** Renders and updates the lightweight live status pill inside the YouTube player. */
-export function createBadgeView(doc = document) {
+export function createBadgeView(doc = document, { onStop = null } = {}) {
   let badgeEl = null;
+  let labelEl = null;
+  let stopBtn = null;
 
   function remove() {
     if (badgeEl) {
       badgeEl.remove();
       badgeEl = null;
+      labelEl = null;
+      stopBtn = null;
     }
   }
 
   function ensureMounted() {
     if (badgeEl && badgeEl.isConnected !== false) return badgeEl;
     badgeEl = null;
+    labelEl = null;
+    stopBtn = null;
     const existing = doc.getElementById(BADGE_ID);
     if (existing && existing.isConnected !== false) {
-      badgeEl = existing;
-      return badgeEl;
+      existing.remove();
     }
 
     const host = doc.querySelector('#movie_player') || doc.body;
@@ -39,19 +44,46 @@ export function createBadgeView(doc = document) {
       top: '14px',
       right: '14px',
       zIndex: '2147483647',
-      padding: '6px 11px',
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: '8px',
+      padding: '6px 10px',
       borderRadius: '999px',
-      background: 'rgba(15, 17, 21, 0.86)',
+      background: 'rgba(15, 17, 21, 0.88)',
       color: '#f3f5f8',
-      border: '1px solid rgba(255, 255, 255, 0.16)',
+      border: '1px solid rgba(255, 255, 255, 0.18)',
       fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
       fontSize: '12px',
       fontWeight: '600',
       letterSpacing: '0.1px',
-      pointerEvents: 'none',
+      pointerEvents: 'auto',
       backdropFilter: 'blur(6px)',
       boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
     });
+
+    labelEl = doc.createElement('span');
+    el.appendChild(labelEl);
+
+    stopBtn = doc.createElement('button');
+    stopBtn.type = 'button';
+    stopBtn.textContent = 'Durdur';
+    Object.assign(stopBtn.style, {
+      border: '0',
+      borderRadius: '999px',
+      padding: '2px 8px',
+      background: 'rgba(239, 68, 68, 0.9)',
+      color: '#ffffff',
+      fontSize: '11px',
+      fontWeight: '650',
+      cursor: 'pointer',
+      lineHeight: '1.4',
+    });
+    stopBtn.addEventListener('click', (event) => {
+      event?.stopPropagation?.();
+      event?.preventDefault?.();
+      onStop?.();
+    });
+    el.appendChild(stopBtn);
 
     host.appendChild(el);
     badgeEl = el;
@@ -79,7 +111,10 @@ export function createBadgeView(doc = document) {
 
     el.dataset.status = status;
     el.style.borderColor = cfg.color;
-    el.textContent = `● ${text}`;
+    labelEl.textContent = `● ${text}`;
+    if (stopBtn) {
+      stopBtn.style.display = status === STATUS.ERROR ? 'none' : 'inline-block';
+    }
   }
 
   return {

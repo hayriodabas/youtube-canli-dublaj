@@ -1,4 +1,4 @@
-import { MSG, STATUS } from '../shared/constants.js';
+import { MSG, STATUS, TARGET } from '../shared/constants.js';
 import { isYouTubeUrl, loadSettings, saveSettings, validateApiKey } from '../shared/settings.js';
 
 const SESSION_STATE_KEY = 'sessionState';
@@ -18,6 +18,7 @@ export function createSessionController({
   getTab,
   getActiveTab,
   getMediaStreamId,
+  getCapturedTabs = async () => [],
   hasOffscreen = async () => false,
   ensureOffscreen,
   closeOffscreen,
@@ -29,7 +30,7 @@ export function createSessionController({
     tabId: null,
     error: null,
   };
-  let hydrated = false;
+  let hydratePromise = null;
 
   function getState() {
     return { ...state };
@@ -44,22 +45,38 @@ export function createSessionController({
     }
   }
 
-  async function hydrateFromStorage() {
-    if (hydrated || !sessionStorage) {
-      hydrated = true;
-      return;
+  function hydrateFromStorage() {
+    if (hydratePromise) {
+      return hydratePromise;
     }
-    hydrated = true;
-    try {
-      const data = await sessionStorage.get([SESSION_STATE_KEY]);
-      const saved = data?.[SESSION_STATE_KEY];
-      if (saved && typeof saved === 'object') {
-        state.status = saved.status || STATUS.IDLE;
-        state.tabId = saved.tabId ?? null;
-        state.error = saved.error ?? null;
+    if (!sessionStorage) {
+      hydratePromise = Promise.resolve();
+      return hydratePromise;
+    }
+    hydratePromise = (async () => {
+      try {
+        const data = await sessionStorage.get([SESSION_STATE_KEY]);
+        const saved = data?.[SESSION_STATE_KEY];
+        if (saved && typeof saved === 'object') {
+          state.status = saved.status || STATUS.IDLE;
+          state.tabId = saved.tabId ?? null;
+          state.error = saved.error ?? null;
+        }
+      } catch {
+        // Fall back to default state.
       }
+    })();
+    return hydratePromise;
+  }
+
+  async function getActiveCapturedTabs() {
+    try {
+      const tabs = await getCapturedTabs();
+      return Array.isArray(tabs)
+        ? tabs.filter((t) => t && (t.status === 'active' || t.status === 'pending'))
+        : [];
     } catch {
-      // Fall back to default state.
+      return [];
     }
   }
 
@@ -74,7 +91,11 @@ export function createSessionController({
 
   async function notifyRuntimeState() {
     try {
-      await sendRuntimeMessage({ type: MSG.STATE_CHANGED, state: getState() });
+      await sendRuntimeMessage({
+        target: TARGET.POPUP,
+        type: MSG.STATE_CHANGED,
+        state: getState(),
+      });
     } catch {
       // Popup may not be open.
     }
@@ -82,21 +103,40 @@ export function createSessionController({
 
   async function getSyncedState() {
     await hydrateFromStorage();
-    const offscreenOpen = await hasOffscreen();
+    const [offscreenOpen, activeCaptures] = await Promise.all([
+      hasOffscreen().catch(() => false),
+      getActiveCapturedTabs(),
+    ]);
+    const capturedTabId = activeCaptures[0]?.tabId ?? null;
 
-    if (offscreenOpen) {
+    if (offscreenOpen || activeCaptures.length > 0) {
       if (!isRunningStatus(state.status)) {
-        try {
-          const live = await sendRuntimeMessage({ type: MSG.OFFSCREEN_GET_STATUS });
-          if (live && isRunningStatus(live.status)) {
-            state.status = live.status;
-            state.tabId = live.tabId ?? state.tabId;
-            state.error = live.error ?? null;
-            await persistState();
+        let recovered = false;
+        if (offscreenOpen) {
+          try {
+            const live = await sendRuntimeMessage({
+              target: TARGET.OFFSCREEN,
+              type: MSG.OFFSCREEN_GET_STATUS,
+            });
+            if (live && isRunningStatus(live.status)) {
+              state.status = live.status;
+              state.tabId = live.tabId ?? state.tabId ?? capturedTabId;
+              state.error = live.error ?? null;
+              recovered = true;
+            }
+          } catch {
+            // Fall through to ground-truth fallback below.
           }
-        } catch {
-          // Offscreen exists without responding; allow stop path when needed.
         }
+        if (!recovered) {
+          state.status = STATUS.ACTIVE;
+          state.tabId = state.tabId ?? capturedTabId;
+          state.error = null;
+        }
+        await persistState();
+      } else if (!state.tabId && capturedTabId) {
+        state.tabId = capturedTabId;
+        await persistState();
       }
     } else if (isRunningStatus(state.status)) {
       const previousTabId = state.tabId;
@@ -112,11 +152,17 @@ export function createSessionController({
 
   async function stop() {
     await hydrateFromStorage();
-    const previousTabId = state.tabId;
+    const activeCaptures = await getActiveCapturedTabs();
+    const tabsToClear = new Set();
+    if (state.tabId !== null) tabsToClear.add(state.tabId);
+    for (const cap of activeCaptures) {
+      if (cap.tabId != null) tabsToClear.add(cap.tabId);
+    }
+
     try {
       await Promise.race([
-        sendRuntimeMessage({ type: MSG.OFFSCREEN_STOP }),
-        new Promise((resolve) => setTimeout(resolve, 1500)),
+        sendRuntimeMessage({ target: TARGET.OFFSCREEN, type: MSG.OFFSCREEN_STOP }),
+        new Promise((resolve) => setTimeout(resolve, 1200)),
       ]);
     } catch {
       // Offscreen document may already be closed.
@@ -126,7 +172,9 @@ export function createSessionController({
     state.tabId = null;
     state.error = null;
     await persistState();
-    await notifyBadge(previousTabId, STATUS.IDLE, null);
+    for (const tid of tabsToClear) {
+      await notifyBadge(tid, STATUS.IDLE, null);
+    }
     await notifyRuntimeState();
     return { ok: true, state: getState() };
   }
@@ -163,6 +211,7 @@ export function createSessionController({
 
     try {
       await sendRuntimeMessage({
+        target: TARGET.OFFSCREEN,
         type: MSG.OFFSCREEN_START,
         streamId: resolvedStreamId,
         tabId: tab.id,
@@ -220,6 +269,7 @@ export function createSessionController({
     if (state.tabId !== null && state.status !== STATUS.IDLE) {
       try {
         await sendRuntimeMessage({
+          target: TARGET.OFFSCREEN,
           type: MSG.OFFSCREEN_VOLUMES,
           originalVolume: next.originalVolume,
           dubVolume: next.dubVolume,

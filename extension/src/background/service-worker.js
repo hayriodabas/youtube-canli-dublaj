@@ -1,4 +1,4 @@
-import { MSG } from '../shared/constants.js';
+import { MSG, STATUS, TARGET } from '../shared/constants.js';
 import { createSessionController } from './session-controller.js';
 
 const OFFSCREEN_PATH = 'src/offscreen/offscreen.html';
@@ -40,6 +40,22 @@ function getMediaStreamId(tabId) {
   });
 }
 
+function getCapturedTabs() {
+  return new Promise((resolve) => {
+    if (!chrome.tabCapture?.getCapturedTabs) {
+      resolve([]);
+      return;
+    }
+    chrome.tabCapture.getCapturedTabs((tabs) => {
+      if (chrome.runtime.lastError || !Array.isArray(tabs)) {
+        resolve([]);
+        return;
+      }
+      resolve(tabs);
+    });
+  });
+}
+
 const controller = createSessionController({
   storage: chrome.storage.local,
   sessionStorage: chrome.storage.session,
@@ -49,6 +65,7 @@ const controller = createSessionController({
     return tab || null;
   },
   getMediaStreamId,
+  getCapturedTabs,
   hasOffscreen: hasOffscreenDocument,
   ensureOffscreen,
   closeOffscreen,
@@ -68,14 +85,23 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   controller.handleTabRemoved(tabId).catch(() => {});
 });
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.target && message.target !== TARGET.BACKGROUND) {
+    return false;
+  }
   const type = message?.type;
   if (!type) return false;
 
   if (type === MSG.GET_STATE) {
     controller
       .getSyncedState()
-      .then(sendResponse)
+      .then((synced) => {
+        if (sender?.tab?.id && synced.tabId && synced.tabId !== sender.tab.id) {
+          sendResponse({ status: STATUS.IDLE, tabId: null, error: null });
+          return;
+        }
+        sendResponse(synced);
+      })
       .catch(() => sendResponse(controller.getState()));
     return true;
   }
