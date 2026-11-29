@@ -1,11 +1,25 @@
 import { base64ToInt16 } from '../audio/pcm-codec.js';
 import { GeminiLiveTranslateClient } from '../gemini/live-translate-client.js';
-import { GEMINI_CONFIG, STATUS } from '../shared/constants.js';
+import { GEMINI_CONFIG, SILENCE_AUTO_STOP, STATUS } from '../shared/constants.js';
 import { normalizeSettings } from '../shared/settings.js';
 
 function parsePcmSampleRate(mimeType, fallback = GEMINI_CONFIG.OUTPUT_SAMPLE_RATE) {
   const match = /rate=(\d+)/i.exec(mimeType || '');
   return match ? Number(match[1]) : fallback;
+}
+
+function peakAbs(int16Array) {
+  let peak = 0;
+  for (let i = 0; i < int16Array.length; i += 1) {
+    const v = int16Array[i] < 0 ? -int16Array[i] : int16Array[i];
+    if (v > peak) peak = v;
+  }
+  return peak;
+}
+
+export function silenceStopMessage(timeoutMs = SILENCE_AUTO_STOP.TIMEOUT_MS) {
+  const minutes = Math.max(1, Math.round(timeoutMs / 60000));
+  return `Video ${minutes} dakikadır sessiz olduğu için dublaj durduruldu.`;
 }
 
 /** Orchestrates tab audio capture, WebAudio routing, and Gemini Live Translate streaming. */
@@ -16,6 +30,12 @@ export function createOffscreenController({
   workletUrls,
   createGeminiClient = (opts) => new GeminiLiveTranslateClient(opts),
   onStatus = () => {},
+  now = () => Date.now(),
+  setIntervalFn = (fn, ms) => setInterval(fn, ms),
+  clearIntervalFn = (id) => clearInterval(id),
+  silenceTimeoutMs = SILENCE_AUTO_STOP.TIMEOUT_MS,
+  silenceCheckIntervalMs = SILENCE_AUTO_STOP.CHECK_INTERVAL_MS,
+  silencePeakThreshold = SILENCE_AUTO_STOP.PEAK_THRESHOLD,
 }) {
   let audioCtx = null;
   let stream = null;
@@ -34,6 +54,35 @@ export function createOffscreenController({
   let currentTabId = null;
   let currentError = null;
   let currentSpeechIsolation = true;
+  let silenceTimer = null;
+  let lastAudibleAt = 0;
+
+  function clearSilenceWatch() {
+    if (silenceTimer !== null) {
+      clearIntervalFn(silenceTimer);
+      silenceTimer = null;
+    }
+  }
+
+  async function checkSilence() {
+    // Runs on a timer, not per chunk: a paused tab may produce no chunks at all.
+    if (silenceTimer === null || isStopping) return;
+    if (now() - lastAudibleAt < silenceTimeoutMs) return;
+    clearSilenceWatch();
+    const message = silenceStopMessage(silenceTimeoutMs);
+    await stop();
+    currentStatus = STATUS.ERROR;
+    currentError = message;
+    onStatus({ status: STATUS.ERROR, error: message });
+  }
+
+  function startSilenceWatch() {
+    clearSilenceWatch();
+    lastAudibleAt = now();
+    silenceTimer = setIntervalFn(() => {
+      checkSilence().catch(() => {});
+    }, silenceCheckIntervalMs);
+  }
 
   function applySpeechIsolationFilters(enabled) {
     currentSpeechIsolation = Boolean(enabled);
@@ -90,6 +139,7 @@ export function createOffscreenController({
     if (isStopping) return;
     isStopping = true;
     try {
+      clearSilenceWatch();
       currentStatus = STATUS.IDLE;
       currentTabId = null;
       currentError = null;
@@ -262,10 +312,15 @@ export function createOffscreenController({
 
     captureNode.port.onmessage = (event) => {
       if (event?.data?.type === 'pcm-chunk' && event.data.buffer && geminiClient) {
-        geminiClient.sendPcmChunk(new Int16Array(event.data.buffer));
+        const pcm = new Int16Array(event.data.buffer);
+        if (peakAbs(pcm) >= silencePeakThreshold) {
+          lastAudibleAt = now();
+        }
+        geminiClient.sendPcmChunk(pcm);
       }
     };
 
+    startSilenceWatch();
     geminiClient.connect();
   }
 

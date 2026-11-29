@@ -1,6 +1,7 @@
 import { STATUS } from '../shared/constants.js';
 
 const BADGE_ID = 'yt-canli-dublaj-badge';
+export const ERROR_AUTO_HIDE_MS = 10000;
 
 const BADGE_CONFIG = {
   [STATUS.CONNECTING]: { label: 'Bağlanıyor...', color: '#fbbf24' },
@@ -10,18 +11,68 @@ const BADGE_CONFIG = {
 };
 
 /** Renders and updates the lightweight live status pill inside the YouTube player. */
-export function createBadgeView(doc = document, { onStop = null } = {}) {
+export function createBadgeView(
+  doc = document,
+  {
+    onStop = null,
+    errorAutoHideMs = ERROR_AUTO_HIDE_MS,
+    setTimeoutFn = (fn, ms) => setTimeout(fn, ms),
+    clearTimeoutFn = (id) => clearTimeout(id),
+  } = {},
+) {
   let badgeEl = null;
   let labelEl = null;
   let stopBtn = null;
+  let closeBtn = null;
+  let errorTimer = null;
+  // Set once an error badge was closed (timer or Kapat); cleared by the next non-error status so a
+  // cached ERROR payload re-rendered on SPA navigation / volume changes does not bring it back.
+  let errorDismissed = false;
+
+  function cancelErrorTimer() {
+    if (errorTimer !== null) {
+      clearTimeoutFn(errorTimer);
+      errorTimer = null;
+    }
+  }
 
   function remove() {
+    cancelErrorTimer();
     if (badgeEl) {
       badgeEl.remove();
       badgeEl = null;
       labelEl = null;
       stopBtn = null;
+      closeBtn = null;
     }
+  }
+
+  function dismissError() {
+    errorDismissed = true;
+    remove();
+  }
+
+  function createPillButton(text, background, onClick) {
+    const btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.textContent = text;
+    Object.assign(btn.style, {
+      border: '0',
+      borderRadius: '999px',
+      padding: '2px 8px',
+      background,
+      color: '#ffffff',
+      fontSize: '11px',
+      fontWeight: '650',
+      cursor: 'pointer',
+      lineHeight: '1.4',
+    });
+    btn.addEventListener('click', (event) => {
+      event?.stopPropagation?.();
+      event?.preventDefault?.();
+      onClick();
+    });
+    return btn;
   }
 
   function ensureMounted() {
@@ -29,6 +80,7 @@ export function createBadgeView(doc = document, { onStop = null } = {}) {
     badgeEl = null;
     labelEl = null;
     stopBtn = null;
+    closeBtn = null;
     const existing = doc.getElementById(BADGE_ID);
     if (existing && existing.isConnected !== false) {
       existing.remove();
@@ -64,26 +116,12 @@ export function createBadgeView(doc = document, { onStop = null } = {}) {
     labelEl = doc.createElement('span');
     el.appendChild(labelEl);
 
-    stopBtn = doc.createElement('button');
-    stopBtn.type = 'button';
-    stopBtn.textContent = 'Durdur';
-    Object.assign(stopBtn.style, {
-      border: '0',
-      borderRadius: '999px',
-      padding: '2px 8px',
-      background: 'rgba(239, 68, 68, 0.9)',
-      color: '#ffffff',
-      fontSize: '11px',
-      fontWeight: '650',
-      cursor: 'pointer',
-      lineHeight: '1.4',
-    });
-    stopBtn.addEventListener('click', (event) => {
-      event?.stopPropagation?.();
-      event?.preventDefault?.();
-      onStop?.();
-    });
+    stopBtn = createPillButton('Durdur', 'rgba(239, 68, 68, 0.9)', () => onStop?.());
     el.appendChild(stopBtn);
+
+    closeBtn = createPillButton('Kapat', 'rgba(148, 163, 184, 0.55)', dismissError);
+    closeBtn.style.display = 'none';
+    el.appendChild(closeBtn);
 
     host.appendChild(el);
     badgeEl = el;
@@ -91,6 +129,14 @@ export function createBadgeView(doc = document, { onStop = null } = {}) {
   }
 
   function update({ status, error = null }) {
+    const isError = status === STATUS.ERROR;
+    if (!isError) {
+      cancelErrorTimer();
+      errorDismissed = false;
+    } else if (errorDismissed) {
+      return;
+    }
+
     if (!status || status === STATUS.IDLE) {
       remove();
       return;
@@ -113,7 +159,16 @@ export function createBadgeView(doc = document, { onStop = null } = {}) {
     el.style.borderColor = cfg.color;
     labelEl.textContent = `● ${text}`;
     if (stopBtn) {
-      stopBtn.style.display = status === STATUS.ERROR ? 'none' : 'inline-block';
+      stopBtn.style.display = isError ? 'none' : 'inline-block';
+    }
+    if (closeBtn) {
+      closeBtn.style.display = isError ? 'inline-block' : 'none';
+    }
+    if (isError && errorTimer === null) {
+      errorTimer = setTimeoutFn(() => {
+        errorTimer = null;
+        dismissError();
+      }, errorAutoHideMs);
     }
   }
 

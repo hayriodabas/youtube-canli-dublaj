@@ -19,6 +19,14 @@ const el = {
   keyFeedback: document.getElementById('key-feedback'),
 };
 
+try {
+  const versionEl = document.getElementById('app-version');
+  const version = chrome.runtime?.getManifest?.().version;
+  if (versionEl && version) versionEl.textContent = ` · v${version}`;
+} catch {
+  // sürüm gösterilemezse sessizce geç
+}
+
 function getMediaStreamId(tabId) {
   return new Promise((resolve, reject) => {
     chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }, (streamId) => {

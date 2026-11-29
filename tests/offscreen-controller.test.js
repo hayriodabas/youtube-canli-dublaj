@@ -243,3 +243,133 @@ test('offscreen-controller routes stream, forwards PCM chunks, updates volumes, 
   assert.equal(env.tracksStopped.length, 1);
   assert.equal(env.audioCtx.state, 'closed');
 });
+
+function createSilenceHarness() {
+  const env = createFakeAudioEnv();
+  const statuses = [];
+  const intervals = [];
+  let clock = 1_000_000;
+  const geminis = [];
+
+  const controller = createOffscreenController({
+    getTabAudioStream: async () => env.stream,
+    createAudioContext: () => env.audioCtx,
+    createWorkletNode: (ctx, name) => new env.FakeWorkletNode(ctx, name),
+    workletUrls: { capture: 'c.js', playback: 'p.js' },
+    createGeminiClient: (opts) => {
+      const g = {
+        opts,
+        disconnected: false,
+        connect() {
+          opts.onStatus(STATUS.ACTIVE);
+        },
+        sendPcmChunk() {},
+        disconnect() {
+          this.disconnected = true;
+          opts.onStatus(STATUS.IDLE);
+        },
+      };
+      geminis.push(g);
+      return g;
+    },
+    onStatus: (payload) => statuses.push(payload),
+    now: () => clock,
+    setIntervalFn: (fn, ms) => {
+      const t = { fn, ms, cleared: false };
+      intervals.push(t);
+      return t;
+    },
+    clearIntervalFn: (t) => {
+      if (t) t.cleared = true;
+    },
+  });
+
+  return {
+    env,
+    controller,
+    statuses,
+    intervals,
+    geminis,
+    advance(ms) {
+      clock += ms;
+    },
+    tick() {
+      for (const t of intervals) if (!t.cleared) t.fn();
+    },
+    activeIntervals: () => intervals.filter((t) => !t.cleared),
+    captureNode: () => env.nodes.filter((n) => n.name === 'dub-capture-processor').at(-1),
+    sendChunk(samples) {
+      const pcm = new Int16Array(samples);
+      this.captureNode().port.onmessage({ data: { type: 'pcm-chunk', buffer: pcm.buffer } });
+    },
+  };
+}
+
+const START_ARGS = {
+  streamId: 'tab-1',
+  tabId: 42,
+  settings: { apiKey: 'AIzaTestKey123456', originalVolume: 0, dubVolume: 100 },
+};
+
+test('offscreen-controller stops itself after 10 silent minutes even when no chunks arrive', async () => {
+  const h = createSilenceHarness();
+  await h.controller.start(START_ARGS);
+  assert.equal(h.activeIntervals().length, 1);
+  assert.ok(h.activeIntervals()[0].ms <= 60_000, 'silence must be checked periodically');
+
+  h.advance(9 * 60_000);
+  h.tick();
+  assert.equal(h.geminis[0].disconnected, false);
+
+  h.advance(60_000);
+  h.tick();
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(h.geminis[0].disconnected, true);
+  assert.equal(h.env.tracksStopped.length, 1);
+  assert.equal(h.activeIntervals().length, 0);
+  const last = h.statuses.at(-1);
+  assert.equal(last.status, STATUS.ERROR);
+  assert.match(last.error, /10 dakikadır sessiz/);
+  assert.equal(h.statuses.filter((s) => s.status === STATUS.ERROR).length, 1);
+});
+
+test('offscreen-controller resets the silence timer on audible chunks but not on silent ones', async () => {
+  const h = createSilenceHarness();
+  await h.controller.start(START_ARGS);
+
+  h.advance(8 * 60_000);
+  h.sendChunk([0, 3, -5, 10]); // digital silence / gated residue
+  h.advance(2 * 60_000);
+  h.tick();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(h.geminis[0].disconnected, true, 'silent chunks must not keep the session alive');
+
+  const h2 = createSilenceHarness();
+  await h2.controller.start(START_ARGS);
+  h2.advance(8 * 60_000);
+  h2.sendChunk([0, 2000, -1500, 0]); // speech
+  h2.advance(9 * 60_000);
+  h2.tick();
+  assert.equal(h2.geminis[0].disconnected, false);
+  h2.advance(60_000);
+  h2.tick();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(h2.geminis[0].disconnected, true);
+});
+
+test('offscreen-controller clears the silence timer on stop() and restarts the count on start()', async () => {
+  const h = createSilenceHarness();
+  await h.controller.start(START_ARGS);
+  await h.controller.stop();
+  assert.equal(h.activeIntervals().length, 0);
+
+  h.advance(30 * 60_000);
+  await h.controller.start(START_ARGS);
+  assert.equal(h.activeIntervals().length, 1);
+  h.advance(5 * 60_000);
+  h.tick();
+  assert.equal(h.geminis[1].disconnected, false);
+  assert.ok(h.statuses.every((s) => s.status !== STATUS.ERROR));
+  await h.controller.stop();
+});

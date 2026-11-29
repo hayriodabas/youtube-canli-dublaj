@@ -93,15 +93,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!type) return false;
 
   if (type === MSG.GET_STATE) {
+    const senderTabId = sender?.tab?.id ?? null;
+    if (senderTabId !== null) {
+      // Content script: only the tab that owns the session may see its real (incl. ERROR) state.
+      controller
+        .getStateForTab(senderTabId)
+        .then(sendResponse)
+        .catch(() => sendResponse({ status: STATUS.IDLE, tabId: null, error: null }));
+      return true;
+    }
     controller
       .getSyncedState()
-      .then((synced) => {
-        if (sender?.tab?.id && synced.tabId && synced.tabId !== sender.tab.id) {
-          sendResponse({ status: STATUS.IDLE, tabId: null, error: null });
-          return;
-        }
-        sendResponse(synced);
-      })
+      .then(sendResponse)
       .catch(() => sendResponse(controller.getState()));
     return true;
   }

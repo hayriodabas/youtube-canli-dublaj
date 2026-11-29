@@ -150,6 +150,18 @@ export function createSessionController({
     return getState();
   }
 
+  /**
+   * State as seen by a content script in `tabId`: only the tab that owns the session gets the real
+   * state; every other tab (and every tab once the session lost its tab, e.g. after ERROR) sees IDLE.
+   */
+  async function getStateForTab(tabId) {
+    const synced = await getSyncedState();
+    if (tabId != null && synced.tabId === tabId) {
+      return synced;
+    }
+    return { status: STATUS.IDLE, tabId: null, error: null };
+  }
+
   async function stop() {
     await hydrateFromStorage();
     const activeCaptures = await getActiveCapturedTabs();
@@ -209,8 +221,9 @@ export function createSessionController({
     state.error = null;
     await persistState();
 
+    let startReply;
     try {
-      await sendRuntimeMessage({
+      startReply = await sendRuntimeMessage({
         target: TARGET.OFFSCREEN,
         type: MSG.OFFSCREEN_START,
         streamId: resolvedStreamId,
@@ -223,6 +236,24 @@ export function createSessionController({
       await persistState();
       await closeOffscreen();
       return { ok: false, error: err?.message || 'Ses işleyici başlatılamadı.', state: getState() };
+    }
+
+    if (startReply && startReply.ok === false) {
+      // Offscreen answered (did not throw) that capture failed. Its OFFSCREEN_STATUS ERROR may
+      // already have been handled; keep that error, otherwise record our own. Never look running.
+      const error =
+        (state.status === STATUS.ERROR && state.error) ||
+        (startReply.error
+          ? `Ses yakalama başlatılamadı: ${startReply.error}`
+          : 'Ses işleyici başlatılamadı.');
+      state.status = STATUS.ERROR;
+      state.tabId = null;
+      state.error = error;
+      await persistState();
+      await closeOffscreen();
+      await notifyBadge(tab.id, STATUS.ERROR, error);
+      await notifyRuntimeState();
+      return { ok: false, error, state: getState() };
     }
 
     await notifyBadge(tab.id, STATUS.CONNECTING, null);
@@ -285,6 +316,7 @@ export function createSessionController({
   return {
     getState,
     getSyncedState,
+    getStateForTab,
     startForTab,
     stop,
     toggleForTab,

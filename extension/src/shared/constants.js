@@ -44,3 +44,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
 });
 
 export const STORAGE_KEYS = ['apiKey', 'originalVolume', 'dubVolume', 'speechIsolation'];
+
+/** Auto-stop when the captured tab stays silent, so a forgotten session does not keep billing. */
+export const SILENCE_AUTO_STOP = Object.freeze({
+  TIMEOUT_MS: 10 * 60 * 1000,
+  CHECK_INTERVAL_MS: 15 * 1000,
+  // Peak |sample| (Int16) below this counts as silence: digital silence and noise-gated residue
+  // (~0.002 full scale, about -54 dBFS).
+  PEAK_THRESHOLD: 64,
+});
