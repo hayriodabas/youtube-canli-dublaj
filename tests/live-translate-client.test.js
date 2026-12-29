@@ -45,11 +45,11 @@ function createMockSocketFactory() {
   return { factory, sockets };
 }
 
-test('buildSetupMessage targets gemini-3.5-live-translate-preview in Turkish with compression and resumption', () => {
+test('buildSetupMessage targets gemini-4-live-translate in Turkish with compression and resumption', () => {
   const setup = buildSetupMessage({ targetLanguageCode: 'tr', resumptionHandle: 'handle-9' });
   assert.deepEqual(setup, {
     setup: {
-      model: 'models/gemini-3.5-live-translate-preview',
+      model: 'models/gemini-4-live-translate',
       generationConfig: {
         responseModalities: ['AUDIO'],
         translationConfig: {
@@ -131,7 +131,7 @@ test('GeminiLiveTranslateClient decodes Blob frames, buffers until setupComplete
 
   sockets[0].emitOpen();
   assert.equal(sockets[0].sent.length, 1);
-  assert.equal(sockets[0].sent[0].setup.model, 'models/gemini-3.5-live-translate-preview');
+  assert.equal(sockets[0].sent[0].setup.model, 'models/gemini-4-live-translate');
 
   // Audio before setupComplete is queued, not sent yet
   client.sendPcmChunk(new Int16Array([1, 2, 3]));

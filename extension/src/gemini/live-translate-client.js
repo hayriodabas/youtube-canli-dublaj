@@ -83,7 +83,7 @@ function isFatalAuthClose(code, reason) {
   return /api key|permission|unauthorized|invalid.*key|unauthenticated/i.test(reason || '');
 }
 
-/** Manages a persistent Gemini 3.5 Live Translate WebSocket session with resumption. */
+/** Manages a persistent Gemini 4 Live Translate WebSocket session with resumption. */
 export class GeminiLiveTranslateClient {
   constructor({
     apiKey,

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "YouTube Canlı Türkçe Dublaj",
-  "version": "1.3.0",
-  "description": "YouTube videolarını Gemini 3.5 Live Translate Preview ile gerçek zamanlı Türkçe dublaja çevirir.",
+  "version": "1.4.0",
+  "description": "YouTube videolarını Gemini 4 Live Translate ile gerçek zamanlı Türkçe dublaja çevirir.",
   "permissions": [
     "tabCapture",
     "offscreen",

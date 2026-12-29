@@ -14,8 +14,8 @@ import {
   validateApiKey,
 } from '../extension/src/shared/settings.js';
 
-test('constants define gemini-3.5-live-translate-preview and Turkish target', () => {
-  assert.equal(GEMINI_CONFIG.MODEL, 'models/gemini-3.5-live-translate-preview');
+test('constants define gemini-4-live-translate and Turkish target', () => {
+  assert.equal(GEMINI_CONFIG.MODEL, 'models/gemini-4-live-translate');
   assert.equal(GEMINI_CONFIG.TARGET_LANGUAGE_CODE, 'tr');
   assert.equal(GEMINI_CONFIG.INPUT_SAMPLE_RATE, 16000);
   assert.equal(GEMINI_CONFIG.OUTPUT_SAMPLE_RATE, 24000);

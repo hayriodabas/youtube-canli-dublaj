@@ -1,6 +1,6 @@
 # YouTube Canlı Türkçe Dublaj
 
-YouTube sekmesindeki video sesini `models/gemini-3.5-live-translate-preview` modeliyle gerçek zamanlı olarak Türkçe sesli dublaja çeviren Manifest V3 Chrome uzantısı.
+YouTube sekmesindeki video sesini `models/gemini-4-live-translate` modeliyle gerçek zamanlı olarak Türkçe sesli dublaja çeviren Manifest V3 Chrome uzantısı.
 
 ## Chrome'a Yükleme
 

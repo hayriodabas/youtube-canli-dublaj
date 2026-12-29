@@ -1,5 +1,5 @@
 export const GEMINI_CONFIG = Object.freeze({
-  MODEL: 'models/gemini-3.5-live-translate-preview',
+  MODEL: 'models/gemini-4-live-translate',
   WS_ENDPOINT:
     'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
   TARGET_LANGUAGE_CODE: 'tr',
